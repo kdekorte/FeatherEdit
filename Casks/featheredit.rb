@@ -1,7 +1,7 @@
 cask "featheredit" do
-  version "1.2.1"
+  version "1.3.0"
   # Re-generate for every release with scripts/release.sh (it prints the sha256)
-  sha256 "fdee047a0c3da7c4f673a3f2b87e1131a73bd9e4082a07875784e5674b912c02"
+  sha256 "5391ff4ccdf6f7adb390bea56b4456533b8f511577bbf6877b14f2c3fcaa98fd"
 
   url "https://github.com/kdekorte/FeatherEdit/releases/download/v#{version}/FeatherEdit-#{version}.zip"
   name "FeatherEdit"
