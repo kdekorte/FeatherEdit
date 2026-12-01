@@ -10,7 +10,19 @@ final class TextDocument {
     private(set) var syntax: SyntaxProfile?
 
     var displayName: String {
-        url?.lastPathComponent ?? "untitled"
+        previewTitle ?? url?.lastPathComponent ?? "untitled"
+    }
+
+    /// The rendered Markdown preview shown instead of the editor, when this
+    /// tab is a read-only preview (View ▸ Markdown Preview). Nil for normal,
+    /// editable tabs.
+    private(set) var previewViewController: MarkdownPreviewViewController?
+    /// Tab title for a preview tab ("Preview README.md").
+    private(set) var previewTitle: String?
+
+    /// True when this tab shows the read-only Markdown preview.
+    var isPreview: Bool {
+        previewViewController != nil
     }
 
     var text: String {
@@ -26,6 +38,19 @@ final class TextDocument {
         self.savedText = text
         self.syntax = syntax
         self.editor = CodeEditorViewController(text: text, syntax: syntax)
+        editor.textView.offersMarkdownPreview = Self.isMarkdownFile(url)
+    }
+
+    /// True for Markdown files (by extension) — they get the "Markdown
+    /// Preview" context-menu item and "Markdown" in the status bar.
+    static func isMarkdownFile(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        return ["md", "markdown", "mdown", "mkd"].contains(url.pathExtension.lowercased())
+    }
+
+    /// True when this document is a Markdown file on disk.
+    var isMarkdownFile: Bool {
+        Self.isMarkdownFile(url)
     }
 
     static func load(from url: URL) -> Result<TextDocument, Error> {
@@ -41,6 +66,19 @@ final class TextDocument {
         TextDocument(url: nil, text: "", syntax: nil)
     }
 
+    /// A read-only preview tab for a Markdown document. The preview renders a
+    /// snapshot of the source text; the tab rides the normal tab machinery
+    /// (its hidden editor buffer stays empty, so it is never dirty).
+    static func markdownPreview(of source: TextDocument) -> TextDocument {
+        let document = TextDocument(url: nil, text: "", syntax: nil)
+        document.previewTitle = "Preview \(source.displayName)"
+        document.previewViewController = MarkdownPreviewViewController(
+            markdown: source.text,
+            title: source.displayName,
+            sourceURL: source.url)
+        return document
+    }
+
     /// Update state after an explicit Save As to a new path.
     func savedAfterSaveAs(to url: URL) {
         self.url = url
@@ -49,6 +87,7 @@ final class TextDocument {
             syntax = SyntaxProfile.forExtension(of: url)
             editor.syntax = syntax
         }
+        editor.textView.offersMarkdownPreview = isMarkdownFile
     }
 
     /// Saves the document. When `interactive` is true a save panel may be
@@ -78,6 +117,7 @@ final class TextDocument {
                 syntax = SyntaxProfile.forExtension(of: target)
                 editor.syntax = syntax
             }
+            editor.textView.offersMarkdownPreview = isMarkdownFile
             return .saved
         } catch {
             return .failed("\(target.lastPathComponent): \(error.localizedDescription)")

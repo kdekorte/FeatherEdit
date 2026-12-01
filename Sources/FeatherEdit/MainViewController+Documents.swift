@@ -208,11 +208,14 @@ extension MainViewController {
         guard let document = activeDocument else { return }
         // Discard any pane still showing the previous document's buffer.
         secondPane = nil
-        if splitDirection != nil {
+        // Preview tabs have no editor panes and cannot be split.
+        if !document.isPreview, splitDirection != nil {
             secondPane = makePane(for: document)
         }
         updateEditorLayout()
-        document.editor.focusEditor()
+        if !document.isPreview {
+            document.editor.focusEditor()
+        }
     }
 
     /// Create a secondary editor pane onto a document's text storage.
@@ -238,6 +241,23 @@ extension MainViewController {
     /// scroll view, or an NSSplitView with a thin divider between two panes.
     func updateEditorLayout() {
         guard let document = activeDocument else { return }
+
+        // A preview tab shows its read-only rendered Markdown instead of any
+        // editor pane (and ignores an open split).
+        if let preview = document.previewViewController {
+            activePane = nil
+            editorContainer.subviews.forEach { $0.removeFromSuperview() }
+            preview.view.translatesAutoresizingMaskIntoConstraints = false
+            editorContainer.addSubview(preview.view)
+            NSLayoutConstraint.activate([
+                preview.view.topAnchor.constraint(equalTo: editorContainer.topAnchor),
+                preview.view.leadingAnchor.constraint(equalTo: editorContainer.leadingAnchor),
+                preview.view.trailingAnchor.constraint(equalTo: editorContainer.trailingAnchor),
+                preview.view.bottomAnchor.constraint(equalTo: editorContainer.bottomAnchor),
+            ])
+            return
+        }
+
         let primary = document.editor
         activePane = primary
 

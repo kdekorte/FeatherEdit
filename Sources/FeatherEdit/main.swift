@@ -144,7 +144,13 @@ enum SelfTests {
         }
 
         check("context menu offers Format JSON for a .json document",
-              (doc.editor.textView as? EditorTextView)?.offersFormatJSON == true)
+              doc.editor.textView.offersFormatJSON == true)
+        check("context menu offers Markdown Preview for a .md document",
+              TextDocument(url: URL(fileURLWithPath: "/tmp/featheredit-test.md"),
+                           text: "# Hi", syntax: nil)
+                  .editor.textView.offersMarkdownPreview == true)
+        check("context menu hides Markdown Preview for a non-markdown document",
+              doc.editor.textView.offersMarkdownPreview == false)
 
         log("step: format valid JSON")
         vc.formatJSON(document: doc)
@@ -285,10 +291,12 @@ enum SelfTests {
                 ok = false
                 continue
             }
-            NSAppearance.current = textView.effectiveAppearance
-            let resolvedFg = fg.usingColorSpace(.deviceRGB) ?? fg
-            let resolvedBg = textView.backgroundColor.usingColorSpace(.deviceRGB) ?? textView.backgroundColor
-            NSAppearance.current = nil
+            var resolvedFg = fg
+            var resolvedBg = textView.backgroundColor
+            textView.effectiveAppearance.performAsCurrentDrawingAppearance {
+                resolvedFg = fg.usingColorSpace(.deviceRGB) ?? fg
+                resolvedBg = textView.backgroundColor.usingColorSpace(.deviceRGB) ?? textView.backgroundColor
+            }
             if abs(resolvedFg.redComponent - resolvedBg.redComponent) < 0.05
                 && abs(resolvedFg.greenComponent - resolvedBg.greenComponent) < 0.05
                 && abs(resolvedFg.blueComponent - resolvedBg.blueComponent) < 0.05 {

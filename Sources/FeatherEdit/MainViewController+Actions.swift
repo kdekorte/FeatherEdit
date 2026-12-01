@@ -20,7 +20,7 @@ extension MainViewController {
     }
 
     @IBAction func saveDocument(_ sender: Any?) {
-        guard let document = activeDocument else { return }
+        guard let document = activeDocument, !document.isPreview else { return }
         switch document.save(interactive: true, in: view.window) {
         case .saved:
             if let url = document.url {
@@ -35,7 +35,7 @@ extension MainViewController {
     }
 
     @IBAction func saveDocumentAs(_ sender: Any?) {
-        guard let document = activeDocument else { return }
+        guard let document = activeDocument, !document.isPreview else { return }
         let panel = NSSavePanel()
         if let url = document.url {
             panel.directoryURL = url.deletingLastPathComponent()
@@ -205,7 +205,7 @@ extension MainViewController {
     }
 
     private func splitEditor(_ direction: EditorSplitDirection) {
-        guard let document = activeDocument else { return }
+        guard let document = activeDocument, !document.isPreview else { return }
         if secondPane != nil {
             // Already split: just change the divider orientation.
             splitDirection = direction
@@ -216,6 +216,23 @@ extension MainViewController {
         secondPane = makePane(for: document)
         updateEditorLayout()
         secondPane?.focusEditor()
+    }
+
+    // MARK: - Markdown preview (editor context menu on *.md files)
+
+    /// Open a read-only rendered preview of the active Markdown document in a
+    /// new tab. Reuses the existing preview tab when one is already open for
+    /// the same document. Offered from the editor's context menu, like
+    /// "Format JSON".
+    @IBAction func openMarkdownPreview(_ sender: Any?) {
+        guard let source = activeDocument, source.isMarkdownFile else { return }
+        if let existing = documents.firstIndex(where: {
+            $0.isPreview && $0.previewViewController?.sourceURL == source.url
+        }) {
+            activate(existing)
+            return
+        }
+        add(document: .markdownPreview(of: source))
     }
 
     // MARK: - Tab closing
@@ -285,6 +302,15 @@ extension MainViewController {
     func refreshStatus() {
         guard let document = activeDocument else { return }
         let state: String?
+        if document.isPreview {
+            // Read-only preview tab: no editing, so no save state or caret.
+            status.update(state: "read-only",
+                          line: 1,
+                          column: 1,
+                          language: "Markdown",
+                          highlighting: highlightingEnabled)
+            return
+        }
         if document.isDirty {
             state = "● modified"
         } else if document.url != nil {
@@ -295,7 +321,9 @@ extension MainViewController {
         status.update(state: state,
                       line: cursor.line,
                       column: cursor.column,
-                      language: document.syntax?.name ?? "Plain Text",
+                      language: document.isMarkdownFile
+                          ? "Markdown"
+                          : document.syntax?.name ?? "Plain Text",
                       highlighting: highlightingEnabled)
 
         // Keep the find highlights and match count in sync with edits and

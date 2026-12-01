@@ -1,11 +1,14 @@
 import AppKit
 
 /// The editor's text view: the standard NSTextView context menu plus a
-/// "Format JSON" item when the document's syntax profile is JSON.
+/// "Format JSON" item for JSON documents and a "Markdown Preview" item for
+/// Markdown files.
 final class EditorTextView: NSTextView {
 
     /// Whether the context menu offers "Format JSON".
     var offersFormatJSON = false
+    /// Whether the context menu offers "Markdown Preview".
+    var offersMarkdownPreview = false
 
     override func menu(for event: NSEvent) -> NSMenu? {
         guard let menu = super.menu(for: event) else { return nil }
@@ -13,6 +16,12 @@ final class EditorTextView: NSTextView {
             menu.addItem(.separator())
             menu.addItem(withTitle: "Format JSON",
                          action: #selector(MainViewController.formatJSON(_:)),
+                         keyEquivalent: "")
+        }
+        if offersMarkdownPreview {
+            menu.addItem(.separator())
+            menu.addItem(withTitle: "Markdown Preview",
+                         action: #selector(MainViewController.openMarkdownPreview(_:)),
                          keyEquivalent: "")
         }
         return menu

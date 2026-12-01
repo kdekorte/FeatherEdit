@@ -63,7 +63,23 @@ and drag `FeatherEdit.app` to `/Applications`. Or from a clone:
   macOS light (or system) appearance. The setting persists across launches.
 - **Open Files sidebar** (View ▸ Toggle Sidebar, ⌘B) with resizable split view.
 - **Tab strip** with dirty indicators and per-tab close buttons; each tab
-  keeps its own undo history and scroll position.
+  keeps its own undo history and scroll position. Tabs can be dragged to
+  reorder, torn off into a new window, or dropped onto another FeatherEdit
+  window.
+- **Find & Replace** (⌘F / ⌥⌘F): a VS Code-style bar floating over the editor
+  with live match highlighting, ⌘G / ⇧⌘G stepping, case / whole-word / regex
+  modes, single Replace and Replace All.
+- **Markdown preview**: right-click a `.md` file and choose "Markdown
+  Preview" (like "Format JSON") to render it as styled, read-only HTML in a
+  new tab (dependency-free renderer; light and dark appearance; links open
+  in your browser).
+- **Split editor** (View ▸ Split Editor Right / Down, ⌘\\ / ⌥⌘\\): two panes
+  on the same document; ⇧⌘\\ closes the split.
+- **JSON formatting**: the editor context menu offers "Format JSON" on
+  `.json` files — pretty-prints with two-space indent while preserving key
+  order and number spelling.
+- **Open Recent** submenu (File ▸ Open Recent) remembering recently opened
+  files.
 - **Status bar**: saved/modified state on the left; cursor position
   (Ln/Col), UTF-8 encoding and language on the right.
 - Open files with ⌘O, by dropping them on the window, from the command line
@@ -129,14 +145,21 @@ Sources/FeatherEdit/
   MainViewController.swift           layout: sidebar | tabs/editor/status
   MainViewController+Documents.swift open/add/activate documents
   MainViewController+Actions.swift   menu actions, tab closing, chrome
+  MainViewController+Find.swift      find & replace engine
   TextDocument.swift                 one open file (path, text, dirty state)
   CodeEditorViewController.swift     NSTextView editor + gutter + callbacks
   LineNumberRulerView.swift          line-number gutter
   SyntaxHighlighter.swift            regex coloring
   SyntaxProfile.swift                keyword sets per language
-  TabBarView.swift                   tab strip
+  MarkdownRenderer.swift             Markdown → HTML (no dependencies)
+  MarkdownPreviewViewController.swift read-only rendered preview tab
+  FindBarView.swift                  find & replace bar
+  JSONFormatter.swift                JSON pretty-printer (preserves key order)
+  RecentFiles.swift                  Open Recent persistence
+  TabBarView.swift                   tab strip (drag, tear-off, reorder)
   SidebarViewController.swift        open-files panel
   StatusBarView.swift                Ln/Col · UTF-8 · language
+  SettingsWindowController.swift     ⌘, preferences window
   Utilities.swift                    small helpers
 ```
 
@@ -147,4 +170,9 @@ Sources/FeatherEdit/
 - The highlighter is deliberately simple (regex/keywords, not a real parser)
   and re-colors the whole file on each edit — fine for the small-file edits
   this editor is for, but not for huge files.
-- One window per launch; no document auto-reopen or state restoration yet.
+- The Markdown preview is a read-only snapshot: it does not live-update as
+  you edit the source tab (close and reopen the preview to refresh). The
+  built-in renderer covers headings, emphasis, code, links, images, quotes,
+  lists and rules — not tables or reference-style links.
+- One window per launch by default; new windows appear only by tearing off a
+  tab. No document auto-reopen or state restoration yet.

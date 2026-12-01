@@ -13,6 +13,8 @@ extension MainViewController {
     // MARK: - Actions (menu bar / keyboard shortcuts)
 
     @IBAction func showFind(_ sender: Any?) {
+        // Find works on the active editor; a read-only preview tab has none.
+        guard activeDocument?.isPreview != true else { return }
         findBar.isHidden = false
         findBar.showReplaceRow(false)
         findBar.focusFindField()
@@ -20,6 +22,7 @@ extension MainViewController {
     }
 
     @IBAction func showFindAndReplace(_ sender: Any?) {
+        guard activeDocument?.isPreview != true else { return }
         findBar.isHidden = false
         findBar.showReplaceRow(true)
         findBar.focusFindField()
