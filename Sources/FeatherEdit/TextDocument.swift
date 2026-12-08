@@ -29,13 +29,27 @@ final class TextDocument {
         editor.text
     }
 
-    var isDirty: Bool {
-        editor.text != savedText
+    /// True when the text differs from the last saved (or opened) text.
+    /// Edits set the flag directly (no text copy per keystroke). After an undo
+    /// or redo the exact text is compared once, so undoing back to the saved
+    /// text correctly shows the document as clean.
+    private(set) var isDirty = false
+
+    /// Called after every edit (see CodeEditorViewController).
+    func markEdited() {
+        isDirty = true
+    }
+
+    /// Called after an undo or redo. Compares the text to the saved copy, so a
+    /// return to the saved state clears the modified flag.
+    func checkDirtyAfterUndo() {
+        isDirty = editor.text != savedText
     }
 
     init(url: URL?, text: String, syntax: SyntaxProfile?) {
         self.url = url
         self.savedText = text
+        self.isDirty = false
         self.syntax = syntax
         self.editor = CodeEditorViewController(text: text, syntax: syntax)
         editor.textView.offersMarkdownPreview = Self.isMarkdownFile(url)
@@ -62,6 +76,21 @@ final class TextDocument {
         }
     }
 
+    /// Reads the file's text on a background queue, then calls `completion` on
+    /// the main queue. AppKit objects (the editor) are created only on main, so
+    /// a large file does not block the window while it is read.
+    static func readTextInBackground(from url: URL, completion: @escaping (Result<String, Error>) -> Void) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try String(contentsOf: url, encoding: .utf8) }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    /// Builds a document from text already read from `url` (main thread only).
+    static func make(url: URL, text: String) -> TextDocument {
+        TextDocument(url: url, text: text, syntax: SyntaxProfile.forExtension(of: url))
+    }
+
     static func scratch() -> TextDocument {
         TextDocument(url: nil, text: "", syntax: nil)
     }
@@ -83,6 +112,7 @@ final class TextDocument {
     func savedAfterSaveAs(to url: URL) {
         self.url = url
         savedText = editor.text
+        isDirty = false
         if syntax == nil {
             syntax = SyntaxProfile.forExtension(of: url)
             editor.syntax = syntax
@@ -112,7 +142,7 @@ final class TextDocument {
         do {
             try editor.text.write(to: target, atomically: true, encoding: .utf8)
             savedText = editor.text
-            url = target
+            isDirty = false
             if syntax == nil {
                 syntax = SyntaxProfile.forExtension(of: target)
                 editor.syntax = syntax

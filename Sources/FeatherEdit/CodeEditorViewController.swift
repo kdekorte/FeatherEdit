@@ -41,6 +41,10 @@ final class CodeEditorViewController: NSViewController, NSTextViewDelegate {
     var onSelectionChange: ((Int, Int) -> Void)?
     /// Called after every edit.
     var onTextChanged: (() -> Void)?
+    /// Called after an undo or redo (the text may have returned to its saved state).
+    var onUndoRedo: (() -> Void)?
+    /// Called when the editor scrolls (find highlights repaint the visible area).
+    var onScroll: (() -> Void)?
 
     var syntax: SyntaxProfile? {
         didSet {
@@ -93,6 +97,14 @@ final class CodeEditorViewController: NSViewController, NSTextViewDelegate {
             scrollView.needsDisplay = true
         }
     }
+
+    /// The geometry used by the last full layout invalidation (refreshViewSettings).
+    private struct LayoutKey: Equatable {
+        let width: CGFloat
+        let wraps: Bool
+        let font: NSFont
+    }
+    private var lastLayoutKey: LayoutKey?
 
     var text: String {
         textView.string
@@ -174,9 +186,18 @@ final class CodeEditorViewController: NSViewController, NSTextViewDelegate {
         rehighlight()
 
         // Keep the gutter in sync with text and scroll changes.
+        // Undo and redo can return the text to its saved state; the document
+        // re-checks its dirty flag then (see onUndoRedo).
+        for name in [NSNotification.Name.NSUndoManagerDidUndoChange,
+                     NSNotification.Name.NSUndoManagerDidRedoChange] {
+            NotificationCenter.default.addObserver(forName: name, object: textView.undoManager,
+                                                   queue: .main) { [weak self] _ in
+                self?.onUndoRedo?()
+            }
+        }
         NotificationCenter.default.addObserver(forName: NSText.didChangeNotification,
                                                object: textView, queue: .main) { [weak self] _ in
-            self?.ruler.refresh()
+            self?.ruler.invalidateLineCache()
             // In no-wrap mode the text view must be re-fitted after layout.
             DispatchQueue.main.async { self?.fitTextViewToContent() }
         }
@@ -197,6 +218,7 @@ final class CodeEditorViewController: NSViewController, NSTextViewDelegate {
         NotificationCenter.default.addObserver(forName: NSView.boundsDidChangeNotification,
                                                object: scrollView.contentView, queue: .main) { [weak self] _ in
             self?.ruler.refresh()
+            self?.onScroll?()
         }
         NotificationCenter.default.addObserver(forName: NSTextView.didChangeSelectionNotification,
                                                object: textView, queue: .main) { [weak self] _ in
@@ -205,6 +227,7 @@ final class CodeEditorViewController: NSViewController, NSTextViewDelegate {
         NotificationCenter.default.addObserver(forName: NSScrollView.didLiveScrollNotification,
                                                object: scrollView, queue: .main) { [weak self] _ in
             self?.ruler.refresh()
+            self?.onScroll?()
         }
         textView.postsBoundsChangedNotifications = true
     }
@@ -252,9 +275,16 @@ final class CodeEditorViewController: NSViewController, NSTextViewDelegate {
             textView.textContainer?.containerSize = NSSize(width: CGFloat.greatestFiniteMagnitude,
                                                             height: CGFloat.greatestFiniteMagnitude)
         }
-        let full = NSRange(location: 0, length: (textView.string as NSString).length)
-        textView.layoutManager?.invalidateLayout(forCharacterRange: full,
-                                                 actualCharacterRange: nil)
+        // Re-laying out the whole document is expensive for large files, so
+        // only do it when the geometry or font changed since the last layout.
+        let width = textView.textContainer?.containerSize.width ?? 0
+        let geometry = LayoutKey(width: width, wraps: wrapsLines, font: font)
+        if geometry != lastLayoutKey || width <= 0 {
+            let full = NSRange(location: 0, length: (textView.string as NSString).length)
+            textView.layoutManager?.invalidateLayout(forCharacterRange: full,
+                                                     actualCharacterRange: nil)
+            lastLayoutKey = geometry
+        }
         textView.needsLayout = true
         scrollView.hasVerticalRuler = true
         scrollView.verticalRulerView = ruler
@@ -268,6 +298,7 @@ final class CodeEditorViewController: NSViewController, NSTextViewDelegate {
     // MARK: - NSTextViewDelegate
 
     func textDidChange(_ notification: Notification) {
+        ruler.invalidateLineCache()
         rehighlight()
         onTextChanged?()
         reportSelection()
@@ -325,14 +356,30 @@ final class CodeEditorViewController: NSViewController, NSTextViewDelegate {
         textView.frame.size = NSSize(width: width, height: height)
     }
 
+    /// Above this size only the visible region (plus a margin) is colored, so
+    /// typing and scrolling in large files stay responsive.
+    private static let fullHighlightLimit = 200_000
+    private static let highlightMargin = 20_000
+
     private func rehighlight() {
         guard isViewLoaded else { return }
         let selected = textView.selectedRange
         let restoring = textView.window?.firstResponder == textView
-        SyntaxHighlighter.apply(to: textView.textStorage!,
+        let storage = textView.textStorage!
+        var region: NSRange? = nil
+        if storage.length > Self.fullHighlightLimit, let layoutManager = textView.layoutManager,
+           let container = textView.textContainer {
+            let visible = layoutManager.glyphRange(forBoundingRect: textView.visibleRect, in: container)
+            let chars = layoutManager.characterRange(forGlyphRange: visible, actualGlyphRange: nil)
+            let start = max(0, chars.location - Self.highlightMargin)
+            let end = min(storage.length, NSMaxRange(chars) + Self.highlightMargin)
+            region = NSRange(location: start, length: end - start)
+        }
+        SyntaxHighlighter.apply(to: storage,
                                 profile: highlightingEnabled ? syntax : nil,
                                 dark: darkMode,
-                                font: font)
+                                font: font,
+                                in: region)
         if restoring {
             textView.setSelectedRange(selected)
         }
@@ -342,9 +389,18 @@ final class CodeEditorViewController: NSViewController, NSTextViewDelegate {
         let range = textView.selectedRange
         let text = textView.string as NSString
         let clamp = Swift.min(range.location, text.length)
-        let line = 1 + (text.substring(to: clamp).components(separatedBy: "\n").count - 1)
-        let lastNewline = (text.substring(to: clamp) as NSString).range(of: "\n", options: .backwards)
-        let column = lastNewline.location == NSNotFound ? clamp + 1 : clamp - lastNewline.location
-        onSelectionChange?(line, max(column, 1))
+        // Count newlines before the caret in place (no substring copies), and
+        // remember where the caret's line starts.
+        var line = 1
+        var lineStart = 0
+        var scan = 0
+        while scan < clamp {
+            let found = text.range(of: "\n", options: [], range: NSRange(location: scan, length: clamp - scan))
+            if found.location == NSNotFound { break }
+            line += 1
+            scan = NSMaxRange(found)
+            lineStart = scan
+        }
+        onSelectionChange?(line, max(clamp - lineStart + 1, 1))
     }
 }

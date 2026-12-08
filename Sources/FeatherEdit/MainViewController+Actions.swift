@@ -176,6 +176,11 @@ extension MainViewController {
             let detail = (error as NSError).userInfo[NSDebugDescriptionErrorKey] as? String
             return "Could not format JSON — it is not valid JSON.\(detail.map { "\n\($0)" } ?? "")"
         }
+        // JSONSerialization accepts a trailing comma; strict JSON does not.
+        // Refuse rather than rewrite a file that is not valid JSON.
+        if JSONFormatter.hasTrailingComma(text) {
+            return "Could not format JSON — it is not valid JSON.\nIllegal trailing comma."
+        }
 
         guard var pretty = JSONFormatter.prettyPrint(text) else {
             return "Could not format JSON."
@@ -186,13 +191,18 @@ extension MainViewController {
         }
 
         let full = NSRange(location: 0, length: (text as NSString).length)
-        // replaceCharacters alone does NOT go through the delegate's
-        // textDidChange, so the new text would carry no highlighting
-        // attributes and the tab's dirty dot would not refresh. Calling
-        // didChangeText() runs rehighlight() and onTextChanged (undo
-        // registration happens inside replaceCharacters itself).
-        editor.textView.replaceCharacters(in: full, with: pretty)
-        editor.textView.didChangeText()
+        // Use the standard edit path so the format is one undo step that
+        // returns the exact previous text: shouldChangeText records the undo,
+        // the replacement goes to the storage, and didChangeText refreshes the
+        // editor (highlighting, dirty state, status bar).
+        let textView = editor.textView
+        let undoManager = textView.undoManager
+        undoManager?.beginUndoGrouping()
+        if textView.shouldChangeText(in: full, replacementString: pretty) {
+            textView.textStorage?.replaceCharacters(in: full, with: pretty)
+            textView.didChangeText()
+        }
+        undoManager?.endUndoGrouping()
         return nil
     }
 
@@ -327,9 +337,10 @@ extension MainViewController {
                       highlighting: highlightingEnabled)
 
         // Keep the find highlights and match count in sync with edits and
-        // tab switches.
+        // tab switches. Edits and caret moves are debounced (see
+        // scheduleFindRefresh); a tab switch is refreshed right away.
         if !findBar.isHidden {
-            refreshFind()
+            scheduleFindRefresh(stepToMatch: false)
         }
     }
 }

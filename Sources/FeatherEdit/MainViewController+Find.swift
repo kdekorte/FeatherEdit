@@ -54,14 +54,15 @@ extension MainViewController {
         findBar.onNext = { [weak self] in self?.stepFind(forward: true) }
         findBar.onPrevious = { [weak self] in self?.stepFind(forward: false) }
         findBar.onQueryOrOptionsChanged = { [weak self] in
-            self?.refreshFind()
-            self?.stepFind(forward: true)
+            self?.scheduleFindRefresh()
         }
         findBar.onReplace = { [weak self] in self?.replaceCurrentMatch() }
         findBar.onReplaceAll = { [weak self] in self?.replaceAllMatches() }
     }
 
     func closeFindBar() {
+        findDebounceTimer?.invalidate()
+        findDebounceTimer = nil
         findBar.isHidden = true
         clearFindHighlights()
         findMatches = []
@@ -72,6 +73,21 @@ extension MainViewController {
     }
 
     // MARK: - Matching
+
+    /// Run the find refresh shortly after typing stops. Each keystroke restarts
+    /// the timer, so a large file is searched once per pause, not per key.
+    /// `stepToMatch` also selects the first match (used by the find field);
+    /// edits pass false so the caret is not moved.
+    func scheduleFindRefresh(stepToMatch: Bool = true) {
+        findDebounceTimer?.invalidate()
+        findDebounceTimer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: false) { [weak self] _ in
+            guard let self else { return }
+            self.refreshFind()
+            if stepToMatch {
+                self.stepFind(forward: true)
+            }
+        }
+    }
 
     /// Recompute the matches in the active editor and repaint the highlights.
     /// Called on every query/options change, text edit and tab switch.
@@ -115,29 +131,52 @@ extension MainViewController {
         return try? NSRegularExpression(pattern: pattern, options: options)
     }
 
-    /// Paint the match highlights over the active editor's text storage.
-    private func applyHighlights(to editor: CodeEditorViewController) {
-        guard let storage = editor.textView.textStorage else { return }
-        storage.beginEditing()
-        for (index, range) in findMatches.enumerated() {
-            storage.addAttribute(.backgroundColor,
-                                 value: index == findCurrent
-                                     ? Self.currentMatchColor
-                                     : Self.matchColor,
-                                 range: range)
-        }
-        storage.endEditing()
+    /// Repaint the highlights for the current match list (used on scroll).
+    /// Unlike refreshFind this does not recompute the matches.
+    func refreshFindHighlights() {
+        guard let editor = activePane, !findMatches.isEmpty else { return }
+        applyHighlights(to: editor)
     }
 
-    /// Remove find highlights from every open tab (attribute removal only,
-    /// so it is cheap and never touches the text or undo history).
+    /// Paint the match highlights. They are drawn as layout-manager temporary
+    /// attributes (not text-storage attributes), so they never touch the text,
+    /// the undo history or the syntax colors. Only matches in the visible area
+    /// are painted, which keeps large files responsive; the current match is
+    /// always painted.
+    private func applyHighlights(to editor: CodeEditorViewController) {
+        guard let layoutManager = editor.textView.layoutManager else { return }
+        let length = (editor.textView.string as NSString).length
+        let visibleRange = visibleCharacterRange(of: editor.textView)
+        let paintRange = NSRange(location: 0, length: length)
+        layoutManager.removeTemporaryAttribute(.backgroundColor, forCharacterRange: paintRange)
+
+        for (index, range) in findMatches.enumerated() {
+            let isCurrent = index == findCurrent
+            guard isCurrent || NSIntersectionRange(range, visibleRange).length > 0 else { continue }
+            layoutManager.addTemporaryAttribute(.backgroundColor,
+                                                value: isCurrent ? Self.currentMatchColor : Self.matchColor,
+                                                forCharacterRange: range)
+        }
+    }
+
+    /// The characters currently on screen in an editor, for limiting highlights.
+    private func visibleCharacterRange(of textView: NSTextView) -> NSRange {
+        guard let layoutManager = textView.layoutManager,
+              let container = textView.textContainer else {
+            return NSRange(location: 0, length: (textView.string as NSString).length)
+        }
+        let glyphs = layoutManager.glyphRange(forBoundingRect: textView.visibleRect, in: container)
+        return layoutManager.characterRange(forGlyphRange: glyphs, actualGlyphRange: nil)
+    }
+
+    /// Remove find highlights from every open tab (temporary attributes only,
+    /// so the text, undo history and syntax colors are never touched).
     private func clearFindHighlights() {
         for document in documents {
-            guard let storage = document.editor.textView.textStorage else { continue }
-            storage.beginEditing()
-            storage.removeAttribute(.backgroundColor,
-                                    range: NSRange(location: 0, length: storage.length))
-            storage.endEditing()
+            guard let layoutManager = document.editor.textView.layoutManager else { continue }
+            let length = (document.editor.textView.string as NSString).length
+            layoutManager.removeTemporaryAttribute(.backgroundColor,
+                                                   forCharacterRange: NSRange(location: 0, length: length))
         }
     }
 

@@ -11,7 +11,7 @@ workflow — a much smaller sibling of VS Code, not a project editor or IDE.
 | Language         | Swift 5.9+ (Swift 6 toolchain works), AppKit only |
 | Minimum OS       | macOS 13 (Ventura) |
 | Build system     | Swift Package Manager (no .xcodeproj) |
-| Current version  | 1.3.0 |
+| Current version  | 1.4.0 |
 | License          | MIT |
 | Repository       | https://github.com/kdekorte/FeatherEdit |
 

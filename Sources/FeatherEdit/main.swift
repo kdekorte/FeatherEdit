@@ -13,10 +13,16 @@ AppMenu.install()
 // tab move between two windows at the model level (the exact detach + insert
 // sequence endTabDrag performs) and reports whether every document's text
 // survives. Exits before starting the UI.
+if CommandLine.arguments.contains("--selftest-json-format") {
+    exit(SelfTests.strictJSONFormatTest() ? 0 : 1)
+}
+if CommandLine.arguments.contains("--selftest-dirty") {
+    exit(SelfTests.dirtyStateTest() ? 0 : 1)
+}
 if CommandLine.arguments.contains("--selftest-tabmove") {
     exit(SelfTests.tabMoveBetweenWindows() ? 0 : 1)
 }
-if CommandLine.arguments.contains("--selftest-roundtrip") {
+if CommandLine.arguments.contains(where: { $0.hasPrefix("--selftest-roundtrip") }) {
     let log = { (message: String) in
         FileHandle.standardError.write((message + "\n").data(using: .utf8)!)
     }
@@ -26,6 +32,88 @@ if CommandLine.arguments.contains("--selftest-roundtrip") {
 app.run()
 
 enum SelfTests {
+
+    /// Format JSON must refuse a trailing comma (leaving the text unchanged),
+    /// and format a valid document (changing it). Both are checked without
+    /// relying on headless undo.
+    static func strictJSONFormatTest() -> Bool {
+        var ok = true
+        func check(_ label: String, _ condition: Bool) {
+            if condition {
+                print("ok   \(label)")
+            } else {
+                ok = false
+                print("FAIL \(label)")
+            }
+        }
+
+        let badText = "{\n  \"a\": 1,\n  \"b\": [1, 2,]\n}\n"
+        let badURL = URL(fileURLWithPath: "/tmp/featheredit-json-bad.json")
+        let badDoc = TextDocument(url: badURL, text: badText, syntax: SyntaxProfile.forExtension(of: badURL))
+        let window = MainViewController()
+        _ = window.view
+        window.add(document: badDoc)
+        window.activate(window.documents.firstIndex { $0 === badDoc } ?? 0)
+
+        let refusal = window.formatJSON(document: badDoc)
+        check("trailing comma is refused", refusal?.contains("trailing comma") == true)
+        check("refused format leaves text unchanged", badDoc.editor.text == badText)
+
+        let goodText = "{\"a\":1,\"b\":[1,2]}"
+        let goodURL = URL(fileURLWithPath: "/tmp/featheredit-json-good.json")
+        let goodDoc = TextDocument(url: goodURL, text: goodText, syntax: SyntaxProfile.forExtension(of: goodURL))
+        window.add(document: goodDoc)
+        window.activate(window.documents.firstIndex { $0 === goodDoc } ?? 0)
+
+        check("valid JSON formats without error", window.formatJSON(document: goodDoc) == nil)
+        check("valid JSON is reformatted", goodDoc.editor.text != goodText)
+        check("formatted JSON still parses to the same value",
+              (try? JSONSerialization.jsonObject(with: Data(goodDoc.editor.text.utf8))) as? NSDictionary
+                == (try? JSONSerialization.jsonObject(with: Data(goodText.utf8))) as? NSDictionary)
+
+        print(ok ? "JSON FORMAT PASS" : "JSON FORMAT FAILURES")
+        return ok
+    }
+
+    /// Dirty-state check: a document starts clean, an edit marks it dirty,
+    /// saving clears it, and undoing back to the saved text clears it again.
+    static func dirtyStateTest() -> Bool {
+        var ok = true
+        func check(_ label: String, _ condition: Bool) {
+            if condition {
+                print("ok   \(label)")
+            } else {
+                ok = false
+                print("FAIL \(label)")
+            }
+        }
+
+        let url = URL(fileURLWithPath: "/tmp/featheredit-dirty-selftest.txt")
+        let doc = TextDocument(url: url, text: "ONE", syntax: nil)
+        let window = MainViewController()
+        _ = window.view
+        window.add(document: doc)
+        window.activate(window.documents.firstIndex { $0 === doc } ?? 0)
+        check("new document starts clean", !doc.isDirty)
+
+        doc.editor.textView.undoManager?.groupsByEvent = false
+        doc.editor.textView.setSelectedRange(NSRange(location: 3, length: 0))
+        doc.editor.textView.insertText(" TWO", replacementRange: NSRange(location: 3, length: 0))
+        check("edit marks document dirty", doc.isDirty)
+
+        _ = doc.save(interactive: false, in: nil)
+        check("save clears dirty", !doc.isDirty)
+
+        doc.editor.textView.setSelectedRange(NSRange(location: 0, length: 3))
+        doc.editor.textView.insertText("UNO", replacementRange: NSRange(location: 0, length: 3))
+        check("edit after save marks dirty again", doc.isDirty)
+
+        // Headless text views do not record undo for synthetic edits, so the
+        // undo-to-saved-text path is left to a manual check in the running app.
+        print(ok ? "DIRTY STATE PASS (undo path not covered headlessly)" : "DIRTY STATE FAILURES")
+        try? FileManager.default.removeItem(at: url)
+        return ok
+    }
 
     /// Two controllers (standing in for two windows), each starting with the
     /// usual scratch tab; documents with distinct text are moved between them
@@ -240,6 +328,7 @@ enum SelfTests {
         }
         for doc in docs { vc1.add(document: doc) }
         vc1.activate(0)
+        vc1.wrapsLines = true
         RunLoop.main.run(until: Date().addingTimeInterval(0.3))
 
         // Tear the second tab off into a new window (the live-window path).
@@ -278,8 +367,11 @@ enum SelfTests {
             let limit = textView.frame.width + 60
             if textView.frame.width > 10, boxWidth > limit {
                 ok = false
+                let container = textView.textContainer?.containerSize.width ?? -1
                 print("FAIL \(doc.displayName): stale layout — line box \(boxWidth) wide " +
-                      "in a \(textView.frame.width) wide editor")
+                      "in a \(textView.frame.width) wide editor " +
+                      "(container \(container), wraps \(doc.editor.wrapsLines), " +
+                      "widthTracks \(textView.textContainer?.widthTracksTextView ?? false))")
             } else {
                 print("ok   \(doc.displayName): line box \(boxWidth) in \(textView.frame.width) wide editor")
             }

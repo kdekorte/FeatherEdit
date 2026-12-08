@@ -15,6 +15,20 @@ enum JSONFormatter {
         let text: String
     }
 
+    /// Strict check for a trailing comma: a comma whose next significant token
+    /// is `]` or `}`. JSONSerialization accepts this, but JSON does not allow
+    /// it, so Format JSON must refuse it rather than rewrite the document.
+    static func hasTrailingComma(_ json: String) -> Bool {
+        guard let tokens = tokenize(json) else { return false }
+        for (index, token) in tokens.enumerated() where token.kind == .comma {
+            if index + 1 < tokens.count,
+               tokens[index + 1].kind == .closeBrace || tokens[index + 1].kind == .closeBracket {
+                return true
+            }
+        }
+        return false
+    }
+
     /// Pretty-print `json`. Returns nil if the text could not be tokenized
     /// (callers are expected to validate with JSONSerialization first, so
     /// this only happens on input the system parser somehow accepts but the

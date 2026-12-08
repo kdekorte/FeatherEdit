@@ -122,6 +122,9 @@ final class MainViewController: NSSplitViewController {
     var findMatches: [NSRange] = []
     var findCurrent = -1
     var findRegex: NSRegularExpression?
+    /// Pending debounced find refresh, so typing in the find field does not
+    /// rescan a large file on every keystroke.
+    var findDebounceTimer: Timer?
 
     var cursor = (line: 1, column: 1)
 

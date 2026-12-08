@@ -34,10 +34,13 @@ enum SyntaxHighlighter {
 
     static let codeFont = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
 
+    /// Highlight the whole storage, or only `range` (for large files the editor
+    /// passes the visible lines). Matches are searched inside `range` only.
     static func apply(to storage: NSTextStorage, profile: SyntaxProfile?, dark: Bool = false,
-                      font: NSFont = codeFont) {
+                      font: NSFont = codeFont, in range: NSRange? = nil) {
         let palette = dark ? Palette.dark : Palette.light
         let full = NSRange(location: 0, length: storage.length)
+        let target = range.map { NSIntersectionRange($0, full) } ?? full
         let text = storage.string
 
         storage.beginEditing()
@@ -47,16 +50,16 @@ enum SyntaxHighlighter {
         // must be applied to the whole range even when a profile is active —
         // otherwise unmatched text falls back to the text view's default
         // (near-black) color, which is invisible on the dark background.
-        storage.removeAttribute(.foregroundColor, range: full)
-        storage.addAttribute(.font, value: font, range: full)
-        storage.addAttribute(.foregroundColor, value: palette.plain, range: full)
+        storage.removeAttribute(.foregroundColor, range: target)
+        storage.addAttribute(.font, value: font, range: target)
+        storage.addAttribute(.foregroundColor, value: palette.plain, range: target)
         guard let profile = profile else {
             return
         }
 
         func color(_ pattern: String, _ color: NSColor) {
             guard let regex = try? NSRegularExpression(pattern: pattern) else { return }
-            regex.enumerateMatches(in: text, range: full) { match, _, _ in
+            regex.enumerateMatches(in: text, range: target) { match, _, _ in
                 guard let match = match else { return }
                 storage.addAttribute(.foregroundColor, value: color, range: match.range)
             }

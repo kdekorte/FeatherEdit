@@ -15,11 +15,16 @@ extension MainViewController {
                 activate(existing)
                 continue
             }
-            switch TextDocument.load(from: url) {
-            case .success(let document):
-                add(document: document)
-            case .failure(let error):
-                showError("Could not open \(url.lastPathComponent): \(error.localizedDescription)")
+            // Read off the main thread so a large file does not freeze the UI;
+            // the tab is added when the text is ready.
+            TextDocument.readTextInBackground(from: url) { [weak self] result in
+                guard let self else { return }
+                switch result {
+                case .success(let text):
+                    self.add(document: TextDocument.make(url: url, text: text))
+                case .failure(let error):
+                    self.showError("Could not open \(url.lastPathComponent): \(error.localizedDescription)")
+                }
             }
         }
     }
@@ -184,7 +189,17 @@ extension MainViewController {
         }
         editor.onTextChanged = { [weak self] in
             self?.activePane = editor
+            self?.documentOwning(editor)?.markEdited()
             self?.refreshChrome()
+        }
+        editor.onUndoRedo = { [weak self] in
+            self?.documentOwning(editor)?.checkDirtyAfterUndo()
+            self?.refreshChrome()
+        }
+        // Scrolling repaints the visible find highlights (see applyHighlights).
+        editor.onScroll = { [weak self] in
+            guard let self, self.activePane === editor, !self.findBar.isHidden else { return }
+            self.refreshFindHighlights()
         }
     }
 
@@ -199,6 +214,13 @@ extension MainViewController {
         activeIndex = index
         rebuildPanes()
         refreshChrome()
+    }
+
+    /// The open document whose buffer `editor` edits. Split panes share their
+    /// document's text storage, so the match is by storage (not by editor).
+    func documentOwning(_ editor: CodeEditorViewController) -> TextDocument? {
+        guard let storage = editor.textView.textStorage else { return nil }
+        return documents.first { $0.editor.textView.textStorage === storage }
     }
 
     /// Create the second pane (when split) for the newly active document and

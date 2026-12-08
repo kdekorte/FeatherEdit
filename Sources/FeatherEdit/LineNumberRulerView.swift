@@ -56,20 +56,9 @@ final class LineNumberRulerView: NSRulerView {
             .foregroundColor: labelColor
         ]
 
-        // Precompute the character index of every line start (one pass,
-        // no per-line substring copies — important for large files).
-        let text = textView.string as NSString
-        var lineStarts: [Int] = [0]
-        var position = 0
-        while position < text.length {
-            let lineRange = text.lineRange(for: NSRange(location: position, length: 0))
-            let next = NSMaxRange(lineRange)
-            if next <= position { break }
-            position = next
-            if position < text.length {
-                lineStarts.append(position)
-            }
-        }
+        // Line starts are cached and only rebuilt after an edit (see
+        // invalidateLineCache), so scrolling does not rescan a large file.
+        let lineStarts = cachedLineStarts(for: textView)
 
         // Only number the lines whose first character is visible.
         let visible = layoutManager.glyphRange(forBoundingRect: textView.visibleRect, in: container)
@@ -92,5 +81,31 @@ final class LineNumberRulerView: NSRulerView {
 
     func refresh() {
         needsDisplay = true
+    }
+
+    /// Call after the text changes so the line-start table is rebuilt.
+    func invalidateLineCache() {
+        lineStartCache = nil
+        needsDisplay = true
+    }
+
+    private var lineStartCache: [Int]?
+
+    private func cachedLineStarts(for textView: NSTextView) -> [Int] {
+        if let cached = lineStartCache { return cached }
+        let text = textView.string as NSString
+        var lineStarts: [Int] = [0]
+        var position = 0
+        while position < text.length {
+            let lineRange = text.lineRange(for: NSRange(location: position, length: 0))
+            let next = NSMaxRange(lineRange)
+            if next <= position { break }
+            position = next
+            if position < text.length {
+                lineStarts.append(position)
+            }
+        }
+        lineStartCache = lineStarts
+        return lineStarts
     }
 }
